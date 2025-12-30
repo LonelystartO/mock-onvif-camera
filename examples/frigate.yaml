@@ -1,0 +1,20 @@
+mqtt:
+  enabled: false
+
+go2rtc:
+  streams:
+    mockcam: rtsp://127.0.0.1:8554/stream
+
+cameras:
+  mockcam:
+    enabled: true
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/mockcam
+          roles:
+            - detect
+            - record
+    live:
+      stream_name: mockcam
+    detect:
+      enabled: false
