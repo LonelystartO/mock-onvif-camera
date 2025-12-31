@@ -46,6 +46,8 @@ TALKBACK_PLAYBACK=false
   - `avfoundation:0`（macOS，查看设备列表：`ffmpeg -f avfoundation -list_devices true -i ""`）
 - `VIDEO_WIDTH`、`VIDEO_HEIGHT`、`VIDEO_FPS`、`VIDEO_BITRATE_KBPS`
 - `TALKBACK_PLAYBACK`（默认 `false`）：开启后会把对讲回传音频在本机扬声器播放（需 `ffplay`）
+- `TALKBACK_LOG_STDERR`（默认 `false`）：打印 `ffplay` 的 stderr，方便排查播放失败原因
+- `TALKBACK_DUMP_PATH`（默认空）：写入原始 PCMA 数据（.alaw），用于离线回放
 
 RTSP 地址：`rtsp://EXTERNAL_HOST:RTSP_PORT/stream`
 
@@ -62,6 +64,8 @@ ONVIF 接口：
 - 对于 `avfoundation`，请确保 `VIDEO_WIDTH`、`VIDEO_HEIGHT`、`VIDEO_FPS` 是设备支持的组合。如果出现 `Selected framerate ... is not supported`，从设备列表中选一个支持的帧率（例如 `VIDEO_FPS=30`）。
 - 如果播放卡顿，可以降低分辨率/帧率/码率（例如 `640x360@15fps`、`VIDEO_BITRATE_KBPS=600`），优先保证对讲通畅。
 - 如需本机听到对讲音频，把 `.env` 里的 `TALKBACK_PLAYBACK=true`，服务会用 `ffplay` 播放回传音频。
+- 如果出现 `[talkback] ffplay exited code=1`，请设置 `TALKBACK_LOG_STDERR=true` 查看具体错误。
+- 可选：设置 `TALKBACK_DUMP_PATH=./talkback.alaw`，再用 `ffplay -f alaw -ar 8000 talkback.alaw` 验证音频内容。
 - WS-Discovery 使用 UDP 3702 组播；如果 discover 工具找不到设备，请确认防火墙允许 UDP 入站。
 - Discovery 返回的 `XAddrs` 使用 `EXTERNAL_HOST`，请设置为客户端可达的地址。
 - Frigate/FFmpeg 接入时可选 UDP（例如 `input_args: preset-rtsp-udp`），TCP interleaved 也已支持。

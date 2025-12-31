@@ -1,39 +1,32 @@
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
+import fs from "node:fs";
 
 export class TalkbackMonitor {
   private process?: ChildProcessWithoutNullStreams;
   private enabled = (process.env.TALKBACK_PLAYBACK ?? "false").toLowerCase() === "true";
+  private logAllStderr = (process.env.TALKBACK_LOG_STDERR ?? "false").toLowerCase() === "true";
+  private dumpPath = process.env.TALKBACK_DUMP_PATH ?? "";
+  private dumpStream?: fs.WriteStream;
 
   start(): void {
     if (!this.enabled || this.process) {
       return;
     }
 
+    if (this.dumpPath && !this.dumpStream) {
+      this.dumpStream = fs.createWriteStream(this.dumpPath, { flags: "a" });
+      this.dumpStream.on("error", (err) => {
+        process.stderr.write(`[talkback] dump file error: ${String(err)}\n`);
+        this.dumpStream = undefined;
+      });
+    }
+
     this.process = spawn(
       "ffplay",
-      [
-        "-nodisp",
-        "-loglevel",
-        "warning",
-        "-fflags",
-        "nobuffer",
-        "-flags",
-        "low_delay",
-        "-probesize",
-        "32",
-        "-analyzeduration",
-        "0",
-        "-f",
-        "alaw",
-        "-ar",
-        "8000",
-        "-ac",
-        "1",
-        "-i",
-        "pipe:0"
-      ],
+      ["-nodisp", "-loglevel", "warning", "-f", "alaw", "-ar", "8000", "-i", "-"],
       { stdio: ["pipe", "ignore", "pipe"] }
     );
+    process.stderr.write(`[talkback] ffplay started pid=${this.process.pid ?? "unknown"}\n`);
 
     this.process.on("error", (err) => {
       process.stderr.write(`[talkback] ffplay failed: ${String(err)}\n`);
@@ -50,7 +43,9 @@ export class TalkbackMonitor {
 
     this.process.stderr?.on("data", (chunk) => {
       const text = chunk.toString();
-      if (text.toLowerCase().includes("error")) {
+      if (this.logAllStderr) {
+        process.stderr.write(`[talkback] ${text}`);
+      } else if (text.toLowerCase().includes("error")) {
         process.stderr.write(`[talkback] ${text}`);
       }
     });
@@ -69,6 +64,8 @@ export class TalkbackMonitor {
     }
     this.process.kill("SIGTERM");
     this.process = undefined;
+    this.dumpStream?.end();
+    this.dumpStream = undefined;
   }
 
   handleRtpPacket(packet: Buffer): void {
@@ -80,6 +77,10 @@ export class TalkbackMonitor {
     const payload = extractRtpPayload(packet);
     if (!payload || payload.length === 0) {
       return;
+    }
+
+    if (this.dumpStream?.writable) {
+      this.dumpStream.write(payload);
     }
 
     const stdin = this.process?.stdin;
