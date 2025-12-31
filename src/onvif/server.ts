@@ -66,6 +66,8 @@ function handleDeviceService(action: string | null): string {
       return soapEnvelope(getDeviceInformationResponse());
     case "GetSystemDateAndTime":
       return soapEnvelope(getSystemDateAndTimeResponse());
+    case "GetServiceCapabilities":
+      return soapEnvelope(getDeviceServiceCapabilitiesResponse());
     default:
       return soapEnvelope(getDeviceInformationResponse());
   }
@@ -75,8 +77,14 @@ function handleMediaService(action: string | null): string {
   switch (action) {
     case "GetProfiles":
       return soapEnvelope(getProfilesResponse());
+    case "GetServiceCapabilities":
+      return soapEnvelope(getMediaServiceCapabilitiesResponse());
     case "GetStreamUri":
       return soapEnvelope(getStreamUriResponse());
+    case "GetVideoSources":
+      return soapEnvelope(getVideoSourcesResponse());
+    case "GetAudioSources":
+      return soapEnvelope(getAudioSourcesResponse());
     case "GetVideoEncoderConfigurations":
       return soapEnvelope(getVideoEncoderConfigurationsResponse());
     case "GetAudioEncoderConfigurations":
@@ -164,6 +172,12 @@ function getSystemDateAndTimeResponse(): string {
     </tds:GetSystemDateAndTimeResponse>`;
 }
 
+function getDeviceServiceCapabilitiesResponse(): string {
+  return `    <tds:GetServiceCapabilitiesResponse>
+      <tds:Capabilities />
+    </tds:GetServiceCapabilitiesResponse>`;
+}
+
 function getProfilesResponse(): string {
   return `    <trt:GetProfilesResponse>
       <trt:Profiles token="profile_1" fixed="true">
@@ -202,6 +216,42 @@ function getProfilesResponse(): string {
         </tt:AudioEncoderConfiguration>
       </trt:Profiles>
     </trt:GetProfilesResponse>`;
+}
+
+function getMediaServiceCapabilitiesResponse(): string {
+  return `    <trt:GetServiceCapabilitiesResponse>
+      <trt:Capabilities>
+        <tt:ProfileCapabilities>
+          <tt:MaximumNumberOfProfiles>1</tt:MaximumNumberOfProfiles>
+        </tt:ProfileCapabilities>
+        <tt:StreamingCapabilities>
+          <tt:RTPMulticast>false</tt:RTPMulticast>
+          <tt:RTP_TCP>false</tt:RTP_TCP>
+          <tt:RTP_RTSP_TCP>false</tt:RTP_RTSP_TCP>
+          <tt:RTSPWebSocket>false</tt:RTSPWebSocket>
+        </tt:StreamingCapabilities>
+      </trt:Capabilities>
+    </trt:GetServiceCapabilitiesResponse>`;
+}
+
+function getVideoSourcesResponse(): string {
+  return `    <trt:GetVideoSourcesResponse>
+      <trt:VideoSources token="video_source_1">
+        <tt:Framerate>${CONFIG.video.fps}</tt:Framerate>
+        <tt:Resolution>
+          <tt:Width>${CONFIG.video.width}</tt:Width>
+          <tt:Height>${CONFIG.video.height}</tt:Height>
+        </tt:Resolution>
+      </trt:VideoSources>
+    </trt:GetVideoSourcesResponse>`;
+}
+
+function getAudioSourcesResponse(): string {
+  return `    <trt:GetAudioSourcesResponse>
+      <trt:AudioSources token="audio_source_1">
+        <tt:Channels>1</tt:Channels>
+      </trt:AudioSources>
+    </trt:GetAudioSourcesResponse>`;
 }
 
 function getStreamUriResponse(): string {

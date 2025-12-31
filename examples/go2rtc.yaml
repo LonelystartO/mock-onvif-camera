@@ -2,4 +2,4 @@ rtsp:
   listen: ":8555"
 
 streams:
-  mockcam: rtsp://127.0.0.1:8554/stream
+  mockcam: rtsp://127.0.0.1:8554/stream?backchannel=1

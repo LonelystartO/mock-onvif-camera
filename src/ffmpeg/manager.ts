@@ -4,7 +4,7 @@ import { CONFIG } from "../config.js";
 export type FfmpegOptions = {
   clientAddress: string;
   clientVideoPort: number;
-  serverVideoPort: number;
+  serverVideoPort?: number;
 };
 
 export class FfmpegSession {
@@ -42,7 +42,11 @@ export class FfmpegSession {
 
 function buildFfmpegArgs(options: FfmpegOptions): string[] {
   const inputArgs = buildInputArgs();
-  const outputUrl = `rtp://${options.clientAddress}:${options.clientVideoPort}?pkt_size=1200&localport=${options.serverVideoPort}`;
+  const query = new URLSearchParams({ pkt_size: "1200" });
+  if (options.serverVideoPort !== undefined) {
+    query.set("localport", String(options.serverVideoPort));
+  }
+  const outputUrl = `rtp://${options.clientAddress}:${options.clientVideoPort}?${query.toString()}`;
 
   return [
     "-hide_banner",
@@ -63,6 +67,12 @@ function buildFfmpegArgs(options: FfmpegOptions): string[] {
     "baseline",
     "-level",
     "3.1",
+    "-b:v",
+    `${CONFIG.video.bitrateKbps}k`,
+    "-maxrate",
+    `${CONFIG.video.bitrateKbps}k`,
+    "-bufsize",
+    `${CONFIG.video.bitrateKbps * 2}k`,
     "-g",
     String(CONFIG.video.fps * 2),
     "-f",
@@ -85,12 +95,30 @@ function buildInputArgs(): string[] {
 
   if (CONFIG.video.source.startsWith("v4l2:")) {
     const device = CONFIG.video.source.replace("v4l2:", "");
-    return ["-f", "v4l2", "-i", device];
+    return [
+      "-f",
+      "v4l2",
+      "-framerate",
+      String(CONFIG.video.fps),
+      "-video_size",
+      `${CONFIG.video.width}x${CONFIG.video.height}`,
+      "-i",
+      device
+    ];
   }
 
   if (CONFIG.video.source.startsWith("avfoundation:")) {
     const device = CONFIG.video.source.replace("avfoundation:", "");
-    return ["-f", "avfoundation", "-i", `${device}:none`];
+    return [
+      "-f",
+      "avfoundation",
+      "-framerate",
+      String(CONFIG.video.fps),
+      "-video_size",
+      `${CONFIG.video.width}x${CONFIG.video.height}`,
+      "-i",
+      `${device}:none`
+    ];
   }
 
   return ["-i", CONFIG.video.source];

@@ -5,6 +5,7 @@ import { buildSdp } from "./sdp.js";
 import { RtspSession } from "./session.js";
 
 const CRLF = "\r\n";
+const BACKCHANNEL_TOKEN = "www.onvif.org/ver20/backchannel";
 
 type RtspHeaders = Record<string, string>;
 
@@ -17,9 +18,10 @@ type RtspRequest = {
 };
 
 type ConnectionContext = {
-  buffer: string;
+  buffer: Buffer;
   session?: RtspSession;
   statsTimer?: NodeJS.Timeout;
+  clientTag?: string;
 };
 
 export class RtspServer {
@@ -27,11 +29,12 @@ export class RtspServer {
 
   start(): void {
     this.server = net.createServer((socket) => {
-      const ctx: ConnectionContext = { buffer: "" };
+      const ctx: ConnectionContext = { buffer: Buffer.alloc(0) };
       const clientAddress = normalizeAddress(socket.remoteAddress ?? "127.0.0.1");
+      ctx.clientTag = `${clientAddress}:${socket.remotePort ?? "?"}`;
 
       socket.on("data", (chunk) => {
-        ctx.buffer += chunk.toString();
+        ctx.buffer = Buffer.concat([ctx.buffer, chunk]);
         this.consumeBuffer(socket, ctx, clientAddress).catch((err) => {
           process.stderr.write(`[rtsp] error: ${String(err)}\n`);
         });
@@ -40,7 +43,7 @@ export class RtspServer {
       socket.on("error", (err) => {
         const code = (err as NodeJS.ErrnoException).code ?? "UNKNOWN";
         if (code === "ECONNRESET" || code === "EPIPE") {
-          this.logConn(`client disconnected (${code})`);
+          this.logConn(ctx, `client disconnected (${code})`);
           return;
         }
         process.stderr.write(`[rtsp] socket error: ${String(err)}\n`);
@@ -65,12 +68,31 @@ export class RtspServer {
     clientAddress: string
   ): Promise<void> {
     while (true) {
-      const separatorIndex = ctx.buffer.indexOf("\r\n\r\n");
+      if (ctx.buffer.length === 0) {
+        return;
+      }
+
+      if (ctx.buffer[0] === 0x24) {
+        if (ctx.buffer.length < 4) {
+          return;
+        }
+        const channel = ctx.buffer[1];
+        const length = ctx.buffer.readUInt16BE(2);
+        if (ctx.buffer.length < 4 + length) {
+          return;
+        }
+        const payload = ctx.buffer.slice(4, 4 + length);
+        ctx.buffer = ctx.buffer.slice(4 + length);
+        ctx.session?.handleInterleaved(channel, payload);
+        continue;
+      }
+
+      const separatorIndex = ctx.buffer.indexOf(CRLF + CRLF);
       if (separatorIndex === -1) {
         return;
       }
 
-      const raw = ctx.buffer.slice(0, separatorIndex + 4);
+      const raw = ctx.buffer.slice(0, separatorIndex + 4).toString("utf8");
       ctx.buffer = ctx.buffer.slice(separatorIndex + 4);
 
       const request = parseRtspRequest(raw);
@@ -89,72 +111,105 @@ export class RtspServer {
     request: RtspRequest
   ): Promise<void> {
     const cseq = request.headers["cseq"] ?? "0";
-    this.logRx(`${request.method} ${request.uri} CSeq=${cseq}`);
+    this.logRx(ctx, `${request.method} ${request.uri} CSeq=${cseq}`);
 
     switch (request.method) {
       case "OPTIONS": {
         this.writeResponse(socket, 200, "OK", cseq, {
-          Public: "OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN"
+          Public: "OPTIONS, DESCRIBE, SETUP, PLAY, RECORD, TEARDOWN",
+          Supported: BACKCHANNEL_TOKEN
         });
-        this.logTxResponse(200, "OK", cseq);
+        this.logTxResponse(ctx, 200, "OK", cseq);
         return;
       }
       case "DESCRIBE": {
         const sdp = buildSdp();
-        this.logTxBlock("SDP", sdp);
+        this.logTxBlock(ctx, "SDP", sdp);
         this.writeResponse(socket, 200, "OK", cseq, {
           "Content-Base": `rtsp://${CONFIG.externalHost}:${CONFIG.rtspPort}${CONFIG.rtspPath}/`,
           "Content-Type": "application/sdp",
-          "Content-Length": Buffer.byteLength(sdp).toString()
+          "Content-Length": Buffer.byteLength(sdp).toString(),
+          Supported: BACKCHANNEL_TOKEN
         }, sdp);
-        this.logTxResponse(200, "OK", cseq);
+        this.logTxResponse(ctx, 200, "OK", cseq);
         return;
       }
       case "SETUP": {
         const trackId = parseTrackId(request.uri);
         const transport = request.headers["transport"] ?? "";
         if (transport) {
-          this.logRx(`Transport: ${transport}`);
+          this.logRx(ctx, `Transport: ${transport}`);
         } else {
-          this.logRx("Transport: (missing)");
+          this.logRx(ctx, "Transport: (missing)");
         }
 
-        if (isInterleavedTransport(transport)) {
-          this.writeResponse(socket, 461, "Unsupported Transport", cseq);
-          this.logTxResponse(461, "Unsupported Transport", cseq);
-          return;
-        }
-
-        const ports = parseClientPorts(transport);
-
+        const transportProfileRaw = parseTransportProfile(transport);
+        const isTcp = isInterleavedTransport(transport);
+        const transportProfile = isTcp && transportProfileRaw.toUpperCase() === "RTP/AVP"
+          ? "RTP/AVP/TCP"
+          : transportProfileRaw;
+        const transportMode = parseTransportMode(transport);
+        const interleaved = isTcp ? parseInterleavedChannels(transport) : null;
+        const ports = isTcp ? null : parseClientPorts(transport);
         if (!trackId && trackId !== 0) {
           this.writeResponse(socket, 454, "Session Not Found", cseq);
-          this.logTxResponse(454, "Session Not Found", cseq);
+          this.logTxResponse(ctx, 454, "Session Not Found", cseq);
           return;
         }
 
-        if (!ports) {
+        if (![0, 1, 2].includes(trackId)) {
+          this.writeResponse(socket, 404, "Not Found", cseq);
+          this.logTxResponse(ctx, 404, "Not Found", cseq);
+          return;
+        }
+
+        if (isTcp && !interleaved) {
           this.writeResponse(socket, 400, "Bad Request", cseq);
-          this.logTxResponse(400, "Bad Request", cseq);
+          this.logTxResponse(ctx, 400, "Bad Request", cseq);
+          return;
+        }
+
+        if (!isTcp && !ports) {
+          this.writeResponse(socket, 400, "Bad Request", cseq);
+          this.logTxResponse(ctx, 400, "Bad Request", cseq);
           return;
         }
 
         if (!ctx.session) {
           ctx.session = new RtspSession(createSessionId(), clientAddress);
         }
+        ctx.session.setInterleavedSocket(socket);
 
         const session = ctx.session;
-        const transportPorts =
-          trackId === 0
-            ? await session.setupVideo(ports.rtp, ports.rtcp)
-            : await session.setupAudio(ports.rtp, ports.rtcp);
-
-        const transportHeader = [
-          "RTP/AVP",
-          "unicast",
-          `client_port=${transportPorts.clientRtpPort}-${transportPorts.clientRtcpPort}`,
-          `server_port=${transportPorts.serverRtpPort}-${transportPorts.serverRtcpPort}`
-        ].join(";");
+        let transportHeader = "";
+        if (isTcp && interleaved) {
+          if (trackId === 0) {
+            await session.setupVideoTcp(interleaved.rtp, interleaved.rtcp);
+          } else if (trackId === 1) {
+            await session.setupAudioSendTcp(interleaved.rtp, interleaved.rtcp);
+          } else {
+            await session.setupBackchannelTcp(interleaved.rtp, interleaved.rtcp);
+          }
+          transportHeader = [transportProfile, "unicast", `interleaved=${interleaved.rtp}-${interleaved.rtcp}`].join(";");
+        } else if (ports) {
+          const transportPorts =
+            trackId === 0
+              ? await session.setupVideo(ports.rtp, ports.rtcp)
+              : trackId === 1
+                ? await session.setupAudioSend(ports.rtp, ports.rtcp)
+                : await session.setupBackchannel(ports.rtp, ports.rtcp);
+          transportHeader = [
+            transportProfile,
+            "unicast",
+            `client_port=${transportPorts.clientRtpPort}-${transportPorts.clientRtcpPort}`,
+            `server_port=${transportPorts.serverRtpPort}-${transportPorts.serverRtcpPort}`
+          ].join(";");
+        }
+        if (transportMode) {
+          transportHeader = `${transportHeader};mode=${transportMode}`;
+        } else if (trackId === 2) {
+          transportHeader = `${transportHeader};mode=record`;
+        }
 
         this.writeResponse(
           socket,
@@ -166,15 +221,15 @@ export class RtspServer {
             Session: session.id
           }
         );
-        this.logTx(`Transport: ${transportHeader}`);
-        this.logTxResponse(200, "OK", cseq);
+        this.logTx(ctx, `Transport: ${transportHeader}`);
+        this.logTxResponse(ctx, 200, "OK", cseq);
         return;
       }
       case "PLAY": {
         const sessionHeader = request.headers["session"];
         if (!ctx.session || (sessionHeader && sessionHeader !== ctx.session.id)) {
           this.writeResponse(socket, 454, "Session Not Found", cseq);
-          this.logTxResponse(454, "Session Not Found", cseq);
+          this.logTxResponse(ctx, 454, "Session Not Found", cseq);
           return;
         }
 
@@ -184,8 +239,9 @@ export class RtspServer {
           ctx.statsTimer = setInterval(() => {
             const stats = ctx.session?.getAudioStats();
             if (stats && stats.packetsReceived > 0) {
-              process.stdout.write(
-                `[rtsp] talkback packets=${stats.packetsReceived} bytes=${stats.bytesReceived}\n`
+              this.logInfo(
+                ctx,
+                `talkback packets=${stats.packetsReceived} bytes=${stats.bytesReceived}`
               );
             }
           }, 5000);
@@ -195,7 +251,22 @@ export class RtspServer {
           Session: ctx.session.id,
           "RTP-Info": `url=rtsp://${CONFIG.externalHost}:${CONFIG.rtspPort}${CONFIG.rtspPath}/trackID=0`
         });
-        this.logTxResponse(200, "OK", cseq);
+        this.logTxResponse(ctx, 200, "OK", cseq);
+        return;
+      }
+      case "RECORD": {
+        const sessionHeader = request.headers["session"];
+        if (!ctx.session || (sessionHeader && sessionHeader !== ctx.session.id)) {
+          this.writeResponse(socket, 454, "Session Not Found", cseq);
+          this.logTxResponse(ctx, 454, "Session Not Found", cseq);
+          return;
+        }
+
+        ctx.session.start();
+        this.writeResponse(socket, 200, "OK", cseq, {
+          Session: ctx.session.id
+        });
+        this.logTxResponse(ctx, 200, "OK", cseq);
         return;
       }
       case "TEARDOWN": {
@@ -203,12 +274,12 @@ export class RtspServer {
         this.writeResponse(socket, 200, "OK", cseq, {
           Session: ctx.session?.id ?? ""
         });
-        this.logTxResponse(200, "OK", cseq);
+        this.logTxResponse(ctx, 200, "OK", cseq);
         return;
       }
       default: {
         this.writeResponse(socket, 501, "Not Implemented", cseq);
-        this.logTxResponse(501, "Not Implemented", cseq);
+        this.logTxResponse(ctx, 501, "Not Implemented", cseq);
       }
     }
   }
@@ -231,29 +302,38 @@ export class RtspServer {
     socket.write(response);
   }
 
-  private logRx(message: string): void {
-    process.stdout.write(`[rtsp][rx] ${message}\n`);
+  private logRx(ctx: ConnectionContext, message: string): void {
+    process.stdout.write(`[rtsp][rx][${ctx.clientTag ?? "unknown"}] ${message}\n`);
   }
 
-  private logTx(message: string): void {
-    process.stdout.write(`[rtsp][tx] ${message}\n`);
+  private logTx(ctx: ConnectionContext, message: string): void {
+    process.stdout.write(`[rtsp][tx][${ctx.clientTag ?? "unknown"}] ${message}\n`);
   }
 
-  private logConn(message: string): void {
-    process.stdout.write(`[rtsp][conn] ${message}\n`);
+  private logConn(ctx: ConnectionContext, message: string): void {
+    process.stdout.write(`[rtsp][conn][${ctx.clientTag ?? "unknown"}] ${message}\n`);
   }
 
-  private logTxResponse(statusCode: number, statusText: string, cseq: string): void {
-    this.logTx(`${statusCode} ${statusText} CSeq=${cseq}`);
+  private logInfo(ctx: ConnectionContext, message: string): void {
+    process.stdout.write(`[rtsp][info][${ctx.clientTag ?? "unknown"}] ${message}\n`);
   }
 
-  private logTxBlock(label: string, block: string): void {
-    this.logTx(`${label}:`);
+  private logTxResponse(
+    ctx: ConnectionContext,
+    statusCode: number,
+    statusText: string,
+    cseq: string
+  ): void {
+    this.logTx(ctx, `${statusCode} ${statusText} CSeq=${cseq}`);
+  }
+
+  private logTxBlock(ctx: ConnectionContext, label: string, block: string): void {
+    this.logTx(ctx, `${label}:`);
     for (const line of block.replace(/\r\n/g, "\n").split("\n")) {
       if (line.trim().length === 0) {
         continue;
       }
-      this.logTx(`  ${line}`);
+      this.logTx(ctx, `  ${line}`);
     }
   }
 }
@@ -309,6 +389,36 @@ function parseClientPorts(transport: string): { rtp: number; rtcp: number } | nu
   const rtp = Number(match[1]);
   const rtcp = match[2] ? Number(match[2]) : rtp + 1;
   return { rtp, rtcp };
+}
+
+function parseTransportProfile(transport: string): string {
+  if (!transport) {
+    return "RTP/AVP";
+  }
+  const token = transport.split(";")[0]?.trim();
+  if (!token) {
+    return "RTP/AVP";
+  }
+  return token;
+}
+
+function parseTransportMode(transport: string): string | null {
+  if (!transport) {
+    return null;
+  }
+  const match = transport.match(/mode=\"?([a-zA-Z]+)\"?/i);
+  if (!match) {
+    return null;
+  }
+  return match[1].toLowerCase();
+}
+
+function parseInterleavedChannels(transport: string): { rtp: number; rtcp: number } | null {
+  const match = transport.match(/interleaved=(\d+)-(\d+)/i);
+  if (!match) {
+    return null;
+  }
+  return { rtp: Number(match[1]), rtcp: Number(match[2]) };
 }
 
 function isInterleavedTransport(transport: string): boolean {

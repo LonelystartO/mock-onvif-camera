@@ -1,4 +1,4 @@
-const ACTION_REGEX = /<(?:[\w-]+:)?(GetCapabilities|GetServices|GetDeviceInformation|GetSystemDateAndTime|GetProfiles|GetStreamUri|GetVideoEncoderConfigurations|GetAudioEncoderConfigurations)\b/;
+const ACTION_REGEX = /<(?:[\w-]+:)?(GetCapabilities|GetServices|GetDeviceInformation|GetSystemDateAndTime|GetServiceCapabilities|GetProfiles|GetStreamUri|GetVideoSources|GetAudioSources|GetVideoEncoderConfigurations|GetAudioEncoderConfigurations)\b/;
 
 export function getSoapAction(headers: Record<string, string>, body: string): string | null {
   const soapAction = headers["soapaction"]?.replace(/"/g, "").trim();

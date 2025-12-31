@@ -1,20 +1,37 @@
 mqtt:
-  enabled: false
+  enabled: true
+  host: core-mosquitto
+  port: 1883
+  user: frigate
+  password: "1"
+  topic_prefix: frigate
+
+ffmpeg:
+  hwaccel_args: preset-rpi-64-h264
 
 go2rtc:
   streams:
-    mockcam: rtsp://127.0.0.1:8554/stream
+    reolink_sim:
+      # ① 用于 WebRTC 预览：建议转 opus（没有 http-flv 的话，你也可以先用 rtsp 但转 opus）
+      - "ffmpeg:rtsp://192.168.50.74:8554/stream#video=copy#audio=copy#audio=opus"
+      # ② 用于双向对讲：必须是“直接 RTSP”，不能 ffmpeg
+      - "rtsp://192.168.50.74:8554/stream?backchannel=1"
+  webrtc: 
+    candidates: 
+      - 192.168.50.52:8555
+      - stun:8555
 
 cameras:
-  mockcam:
-    enabled: true
+  reolink_sim:
     ffmpeg:
       inputs:
-        - path: rtsp://127.0.0.1:8554/mockcam
+        - path: rtsp://127.0.0.1:8554/reolink_sim
+          input_args: preset-rtsp-restream
           roles:
-            - detect
             - record
-    live:
-      stream_name: mockcam
+            - detect
     detect:
       enabled: false
+
+
+version: 0.16-0

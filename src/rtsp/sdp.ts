@@ -16,8 +16,13 @@ export function buildSdp(sessionName = "MockONVIF"): string {
     "m=audio 0 RTP/AVP 8",
     "c=IN IP4 0.0.0.0",
     "a=rtpmap:8 PCMA/8000/1",
-    "a=sendrecv",
+    "a=sendonly",
     "a=control:trackID=1",
+    "m=audio 0 RTP/AVP 8",
+    "c=IN IP4 0.0.0.0",
+    "a=rtpmap:8 PCMA/8000/1",
+    "a=recvonly",
+    "a=control:trackID=2",
     ""
   ].join("\r\n");
 }

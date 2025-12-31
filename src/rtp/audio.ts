@@ -12,18 +12,28 @@ export class RtpAudioChannel {
   private timestamp = Math.floor(Math.random() * 0xffffffff);
   private ssrc = randomBytes(4).readUInt32BE(0);
   private interval?: NodeJS.Timeout;
+  private closed = false;
   // 20ms of PCMA (G.711 A-law) silence at 8kHz => 160 samples.
   private payload = Buffer.alloc(160, 0xd5);
   private stats: RtpAudioStats = { packetsReceived: 0, bytesReceived: 0 };
+  private sendEnabled: boolean;
+  private onRtpPacket?: (packet: Buffer) => void;
 
   constructor(
     public readonly serverPort: number,
     private readonly clientAddress: string,
-    private readonly clientPort: number
+    private readonly clientPort: number,
+    options?: { sendEnabled?: boolean; onRtpPacket?: (packet: Buffer) => void }
   ) {
+    this.sendEnabled = options?.sendEnabled ?? true;
+    this.onRtpPacket = options?.onRtpPacket;
     this.socket.on("message", (msg) => {
       this.stats.packetsReceived += 1;
       this.stats.bytesReceived += msg.length;
+      this.onRtpPacket?.(msg);
+    });
+    this.socket.on("close", () => {
+      this.closed = true;
     });
   }
 
@@ -38,7 +48,7 @@ export class RtpAudioChannel {
   }
 
   start(): void {
-    if (this.interval) {
+    if (!this.sendEnabled || this.interval) {
       return;
     }
     this.interval = setInterval(() => this.sendRtpPacket(), 20);
@@ -49,7 +59,9 @@ export class RtpAudioChannel {
       clearInterval(this.interval);
       this.interval = undefined;
     }
-    this.socket.close();
+    if (!this.closed) {
+      this.socket.close();
+    }
   }
 
   getStats(): RtpAudioStats {
