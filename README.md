@@ -40,6 +40,7 @@ TALKBACK_PLAYBACK=false
 - `DISCOVERY_MULTICAST`（默认 `239.255.255.250`）
 - `RTSP_PORT`（默认 `8554`）
 - `RTSP_PATH`（默认 `/stream`）
+- `LOG_VERBOSE`（默认 `false`）：输出更详细的协议日志（RTSP/ONVIF）
 - `VIDEO_SOURCE`（默认 `testsrc`）
   - `testsrc`（lavfi）
   - `v4l2:/dev/video0`（Linux）
@@ -107,6 +108,48 @@ curl -s -X POST http://127.0.0.1:8000/onvif/device_service \
 </s:Envelope>'
 ```
 响应中应包含 `<tt:TwoWayAudio>true</tt:TwoWayAudio>`。
+
+## 实现概览（给不熟 RTSP/FFmpeg 的同学）
+
+- ONVIF（SOAP）：设备发现与能力声明。Frigate/go2rtc 会用它判断是否支持双向对讲。
+- RTSP 控制通道：客户端先 `DESCRIBE` 拿到 SDP，再 `SETUP` 每个 track，然后 `PLAY`/`RECORD`。
+- RTP 传输通道：真正的音视频包。视频由 `ffmpeg` 产生并通过 RTP 发送；回传音频由客户端通过 backchannel 轨道发给服务端。
+- `ffmpeg` 在本项目里只负责“生成视频”，RTSP/SDP/回传音频都是 Node.js 自己处理。
+
+## 代码导航（建议从这里看源码）
+
+- `src/index.ts`：启动入口，依次启动 ONVIF、WS-Discovery、RTSP。
+- `src/config.ts`：环境变量统一入口（`EXTERNAL_HOST` 很关键）。
+- `src/onvif/server.ts`：ONVIF SOAP 服务（Device/Media），声明 TwoWayAudio。
+- `src/onvif/discovery.ts`：WS-Discovery UDP 3702 Probe/ProbeMatches。
+- `src/rtsp/server.ts`：RTSP 控制通道（OPTIONS/DESCRIBE/SETUP/PLAY/RECORD）。
+- `src/rtsp/sdp.ts`：生成 SDP，定义 3 个 track（视频/下行音频/回传音频）。
+- `src/rtsp/session.ts`：管理单个 RTSP 会话的端口、ffmpeg、回传统计。
+- `src/ffmpeg/manager.ts`：启动 ffmpeg，把视频编码成 H264 并以 RTP 推出。
+- `src/rtp/*`：RTP 发送/接收与 TCP interleaved 封装。
+
+## 协议流程速览（便于看日志）
+
+RTSP 是“有状态”的控制协议，基本流程如下：
+
+1) `OPTIONS`：探测服务支持的指令。
+2) `DESCRIBE`：获取 SDP，里面描述了音视频轨道（track）。
+3) `SETUP`：为每个 track 建立传输通道（UDP 端口或 TCP interleaved 通道号）。
+4) `PLAY`：开始推流（视频 + 服务器发送的音频）。
+5) `RECORD`：可选，用于客户端回传音频（对讲）。
+6) `TEARDOWN`：关闭会话。
+
+本项目里 track 约定：
+- `trackID=0`：视频（H264）
+- `trackID=1`：摄像头下行音频（PCMA，sendonly）
+- `trackID=2`：回传音频（PCMA，recvonly，backchannel）
+
+看日志时，可以按以下关键词理解：
+- `[rtsp][rx]`：客户端请求
+- `[rtsp][tx]`：服务端响应
+- `Transport: ...`：传输方式（UDP 或 TCP interleaved）
+- `talkback packets=...`：收到回传音频的包统计
+- `[ffmpeg]`：视频源推流进程（testsrc/摄像头 -> RTP）
 
 ```
 curl -s -X POST http://127.0.0.1:8000/onvif/media_service \

@@ -2,6 +2,7 @@ import dgram from "node:dgram";
 import { randomUUID } from "node:crypto";
 import { CONFIG, onvifDeviceServiceUrl } from "../config.js";
 
+// WS-Discovery responder to let ONVIF tools find the device via UDP multicast.
 const PROBE_ACTIONS = [
   "http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe",
   "http://schemas.xmlsoap.org/ws/2004/09/discovery/Probe",
@@ -16,6 +17,7 @@ export class OnvifDiscovery {
       return;
     }
 
+    // WS-Discovery: listen on UDP 3702 multicast and reply to Probe.
     this.socket = dgram.createSocket({ type: "udp4", reuseAddr: true });
     this.socket.on("error", (err) => {
       process.stderr.write(`[wsd] socket error: ${String(err)}\n`);
@@ -31,6 +33,9 @@ export class OnvifDiscovery {
       const response = buildProbeMatches(relatesTo);
       process.stdout.write(`[wsd] probe from ${rinfo.address}:${rinfo.port}\n`);
       this.socket?.send(response, rinfo.port, rinfo.address);
+      if (CONFIG.logVerbose) {
+        process.stdout.write(`[wsd] reply XAddr=${onvifDeviceServiceUrl()}\n`);
+      }
     });
 
     this.socket.bind(CONFIG.discovery.port, CONFIG.discovery.host, () => {

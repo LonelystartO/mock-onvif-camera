@@ -2,6 +2,7 @@ import dgram from "node:dgram";
 import net from "node:net";
 import { writeInterleaved } from "./interleaved.js";
 
+// Bridges UDP RTP into TCP interleaved when clients request RTP/AVP/TCP.
 export class RtpUdpForwarder {
   private socket = dgram.createSocket("udp4");
   private closed = false;
@@ -12,6 +13,7 @@ export class RtpUdpForwarder {
     private readonly channel: number
   ) {
     this.socket.on("message", (msg) => {
+      // Forward UDP RTP into RTSP TCP interleaved channel.
       writeInterleaved(this.rtspSocket, this.channel, msg);
     });
     this.socket.on("close", () => {

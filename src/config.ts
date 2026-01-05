@@ -1,7 +1,10 @@
+// Centralized configuration (from .env) used by all servers.
 export const CONFIG = {
   host: process.env.HOST ?? "0.0.0.0",
+  // externalHost is what we advertise to clients (XAddr/SDP); it must be reachable.
   externalHost: process.env.EXTERNAL_HOST ?? "127.0.0.1",
   onvifPort: Number(process.env.ONVIF_PORT ?? 8000),
+  logVerbose: (process.env.LOG_VERBOSE ?? "false").toLowerCase() === "true",
   discovery: {
     enabled: (process.env.DISCOVERY_ENABLED ?? "true").toLowerCase() !== "false",
     host: process.env.DISCOVERY_HOST ?? "0.0.0.0",

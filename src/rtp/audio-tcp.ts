@@ -2,6 +2,7 @@ import net from "node:net";
 import { randomBytes } from "node:crypto";
 import { writeInterleaved } from "./interleaved.js";
 
+// RTP audio sender over RTSP TCP interleaved channels.
 export class RtpAudioInterleavedSender {
   private sequence = Math.floor(Math.random() * 0xffff);
   private timestamp = Math.floor(Math.random() * 0xffffffff);
@@ -16,6 +17,7 @@ export class RtpAudioInterleavedSender {
     if (this.interval) {
       return;
     }
+    // 20ms per packet to match 8kHz PCMA timing.
     this.interval = setInterval(() => this.sendRtpPacket(), 20);
   }
 
@@ -27,6 +29,7 @@ export class RtpAudioInterleavedSender {
   }
 
   private sendRtpPacket(): void {
+    // RTP header + PCMA payload, then wrap in RTSP interleaved framing.
     const header = Buffer.alloc(12);
     header[0] = 0x80;
     header[1] = 8; // PCMA payload type

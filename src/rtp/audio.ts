@@ -1,6 +1,7 @@
 import dgram from "node:dgram";
 import { randomBytes } from "node:crypto";
 
+// UDP RTP audio channel for PCMA (payload type 8).
 export type RtpAudioStats = {
   packetsReceived: number;
   bytesReceived: number;
@@ -28,6 +29,7 @@ export class RtpAudioChannel {
     this.sendEnabled = options?.sendEnabled ?? true;
     this.onRtpPacket = options?.onRtpPacket;
     this.socket.on("message", (msg) => {
+      // Incoming RTP from client (used for backchannel/talkback).
       this.stats.packetsReceived += 1;
       this.stats.bytesReceived += msg.length;
       this.onRtpPacket?.(msg);
@@ -51,6 +53,7 @@ export class RtpAudioChannel {
     if (!this.sendEnabled || this.interval) {
       return;
     }
+    // 50 packets per second => 20ms per RTP packet.
     this.interval = setInterval(() => this.sendRtpPacket(), 20);
   }
 
@@ -69,6 +72,7 @@ export class RtpAudioChannel {
   }
 
   private sendRtpPacket(): void {
+    // Build a minimal RTP header for PCMA payload type 8.
     const header = Buffer.alloc(12);
     header[0] = 0x80;
     header[1] = 8; // PCMA payload type

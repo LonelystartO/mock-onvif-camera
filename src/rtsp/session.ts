@@ -6,6 +6,7 @@ import { TalkbackMonitor } from "../rtp/talkback-monitor.js";
 import { RtpUdpForwarder } from "../rtp/udp-forwarder.js";
 import { getEvenUdpPort } from "../utils/ports.js";
 
+// One RTSP session owns transport ports, ffmpeg video output, and backchannel stats.
 export type TransportPorts = {
   clientRtpPort: number;
   clientRtcpPort: number;
@@ -43,6 +44,7 @@ export class RtspSession {
   }
 
   async setupVideo(clientRtpPort: number, clientRtcpPort?: number): Promise<TransportPorts> {
+    // UDP video: we will send RTP to clientRtpPort.
     if (this.videoPorts) {
       return this.videoPorts;
     }
@@ -61,6 +63,8 @@ export class RtspSession {
   }
 
   async setupVideoTcp(rtpChannel: number, rtcpChannel: number): Promise<{ rtpChannel: number; rtcpChannel: number }> {
+    // TCP interleaved video: ffmpeg sends RTP to a local UDP port, then we forward it
+    // into the RTSP TCP connection as interleaved frames.
     if (this.videoInterleaved) {
       return this.videoInterleaved;
     }
@@ -83,6 +87,7 @@ export class RtspSession {
   }
 
   async setupAudioSend(clientRtpPort: number, clientRtcpPort?: number): Promise<TransportPorts> {
+    // Audio out (camera -> client). We send silent PCMA frames by default.
     if (this.audioOutPorts) {
       return this.audioOutPorts;
     }
@@ -109,6 +114,7 @@ export class RtspSession {
   }
 
   async setupAudioSendTcp(rtpChannel: number, rtcpChannel: number): Promise<{ rtpChannel: number; rtcpChannel: number }> {
+    // Audio out over TCP interleaved (RTP on the RTSP socket).
     if (this.audioOutInterleaved) {
       return this.audioOutInterleaved;
     }
@@ -121,6 +127,7 @@ export class RtspSession {
   }
 
   async setupBackchannel(clientRtpPort: number, clientRtcpPort?: number): Promise<TransportPorts> {
+    // Backchannel (talkback) over UDP: client sends RTP to serverRtpPort.
     if (this.backchannelPorts) {
       return this.backchannelPorts;
     }
@@ -148,6 +155,7 @@ export class RtspSession {
   }
 
   async setupBackchannelTcp(rtpChannel: number, rtcpChannel: number): Promise<{ rtpChannel: number; rtcpChannel: number }> {
+    // Backchannel over TCP interleaved: RTP arrives on the RTSP socket.
     if (this.backchannelInterleaved) {
       return this.backchannelInterleaved;
     }
@@ -157,7 +165,11 @@ export class RtspSession {
   }
 
   start(): void {
+    process.stdout.write(
+      `[rtsp][info] session=${this.id} start video=${Boolean(this.videoPorts)} audioOut=${Boolean(this.audioOutPorts)} backchannel=${Boolean(this.backchannelPorts)}\n`
+    );
     if (this.videoInterleaved && this.videoPorts) {
+      // For TCP interleaved, ffmpeg sends to localhost and we forward into the TCP socket.
       this.ffmpeg.start({
         clientAddress: "127.0.0.1",
         clientVideoPort: this.videoPorts.serverRtpPort
@@ -180,6 +192,7 @@ export class RtspSession {
       return;
     }
     this.stopped = true;
+    process.stdout.write(`[rtsp][info] session=${this.id} stop\n`);
     this.ffmpeg.stop();
     this.audioOutChannel?.stop();
     this.backchannelChannel?.stop();
@@ -196,6 +209,7 @@ export class RtspSession {
   }
 
   handleInterleaved(channel: number, payload: Buffer): void {
+    // Only backchannel/audio RTP is processed here; video is forwarded by RtpUdpForwarder.
     if (!this.isBackchannelChannel(channel)) {
       return;
     }

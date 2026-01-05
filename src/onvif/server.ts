@@ -2,12 +2,17 @@ import http from "node:http";
 import { CONFIG, onvifDeviceServiceUrl, onvifMediaServiceUrl, rtspUrl } from "../config.js";
 import { getSoapAction, soapEnvelope } from "./soap.js";
 
+// Minimal ONVIF Device + Media services (SOAP over HTTP).
 export class OnvifServer {
   private server?: http.Server;
 
   start(): void {
+    // Minimal ONVIF SOAP endpoint: Device + Media services over HTTP POST.
     this.server = http.createServer((req, res) => {
       if (req.method !== "POST") {
+        if (CONFIG.logVerbose) {
+          process.stdout.write(`[onvif][rx] ${req.method} ${req.url ?? ""} -> 404\n`);
+        }
         res.statusCode = 404;
         res.end();
         return;
@@ -21,9 +26,20 @@ export class OnvifServer {
         const headers = normalizeHeaders(req.headers);
         const action = getSoapAction(headers, body);
         const path = req.url ?? "";
+        const clientTag = `${req.socket.remoteAddress ?? "?"}:${req.socket.remotePort ?? "?"}`;
 
+        if (CONFIG.logVerbose) {
+          process.stdout.write(
+            `[onvif][rx][${clientTag}] SOAP action=${action ?? "unknown"} path=${path}\n`
+          );
+        }
+
+        // Dispatch based on SOAP action + endpoint path.
         const response = handleSoapRequest(path, action);
         if (!response) {
+          process.stderr.write(
+            `[onvif][tx][${clientTag}] no handler for action=${action ?? "unknown"} path=${path}\n`
+          );
           res.statusCode = 500;
           res.end();
           return;
@@ -32,6 +48,12 @@ export class OnvifServer {
         res.statusCode = 200;
         res.setHeader("Content-Type", "application/soap+xml; charset=utf-8");
         res.end(response);
+
+        if (CONFIG.logVerbose) {
+          process.stdout.write(
+            `[onvif][tx][${clientTag}] 200 OK action=${action ?? "unknown"}\n`
+          );
+        }
       });
     });
 
@@ -107,6 +129,7 @@ function getCapabilitiesResponse(): string {
             <tt:RTP_TCP>false</tt:RTP_TCP>
             <tt:RTP_RTSP_TCP>false</tt:RTP_RTSP_TCP>
             <tt:RTSPWebSocket>false</tt:RTSPWebSocket>
+            <!-- Two-way audio flag drives HA/go2rtc behavior. -->
             <tt:TwoWayAudio>true</tt:TwoWayAudio>
           </tt:StreamingCapabilities>
         </tt:Media>

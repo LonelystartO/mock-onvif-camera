@@ -1,6 +1,7 @@
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
 import { CONFIG } from "../config.js";
 
+// ffmpeg is only used to generate H264 video and push RTP to the RTSP client.
 export type FfmpegOptions = {
   clientAddress: string;
   clientVideoPort: number;
@@ -16,6 +17,7 @@ export class FfmpegSession {
     }
 
     const args = buildFfmpegArgs(options);
+    process.stdout.write(`[ffmpeg] start: ffmpeg ${args.join(" ")}\n`);
     this.process = spawn("ffmpeg", args, { stdio: ["ignore", "ignore", "pipe"] });
     this.process.stderr?.on("data", (chunk) => {
       const text = chunk.toString();
@@ -42,6 +44,7 @@ export class FfmpegSession {
 
 function buildFfmpegArgs(options: FfmpegOptions): string[] {
   const inputArgs = buildInputArgs();
+  // ffmpeg generates H264 video and pushes RTP to the client's RTP port.
   const query = new URLSearchParams({ pkt_size: "1200" });
   if (options.serverVideoPort !== undefined) {
     query.set("localport", String(options.serverVideoPort));
@@ -83,6 +86,7 @@ function buildFfmpegArgs(options: FfmpegOptions): string[] {
 
 function buildInputArgs(): string[] {
   if (CONFIG.video.source === "testsrc") {
+    // Synthetic test source (color bars).
     const size = `${CONFIG.video.width}x${CONFIG.video.height}`;
     const rate = String(CONFIG.video.fps);
     return [
@@ -94,6 +98,7 @@ function buildInputArgs(): string[] {
   }
 
   if (CONFIG.video.source.startsWith("v4l2:")) {
+    // Linux camera input.
     const device = CONFIG.video.source.replace("v4l2:", "");
     return [
       "-f",
@@ -108,6 +113,7 @@ function buildInputArgs(): string[] {
   }
 
   if (CONFIG.video.source.startsWith("avfoundation:")) {
+    // macOS camera input.
     const device = CONFIG.video.source.replace("avfoundation:", "");
     return [
       "-f",

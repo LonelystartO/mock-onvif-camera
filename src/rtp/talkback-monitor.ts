@@ -1,6 +1,7 @@
 import { spawn, ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
 
+// Optional local playback/debugging of talkback RTP payloads (PCMA).
 export class TalkbackMonitor {
   private process?: ChildProcessWithoutNullStreams;
   private enabled = (process.env.TALKBACK_PLAYBACK ?? "false").toLowerCase() === "true";
@@ -73,6 +74,7 @@ export class TalkbackMonitor {
       return;
     }
 
+    // Lazy-start ffplay on first RTP packet.
     this.start();
     const payload = extractRtpPayload(packet);
     if (!payload || payload.length === 0) {

@@ -4,6 +4,7 @@ import { normalizeAddress } from "../utils/net.js";
 import { buildSdp } from "./sdp.js";
 import { RtspSession } from "./session.js";
 
+// RTSP control server: parses requests and manages session setup/play/teardown.
 const CRLF = "\r\n";
 const BACKCHANNEL_TOKEN = "www.onvif.org/ver20/backchannel";
 
@@ -72,6 +73,7 @@ export class RtspServer {
         return;
       }
 
+      // RTSP interleaved RTP starts with '$' and includes channel + length.
       if (ctx.buffer[0] === 0x24) {
         if (ctx.buffer.length < 4) {
           return;
@@ -87,6 +89,7 @@ export class RtspServer {
         continue;
       }
 
+      // Otherwise this is a normal RTSP request (text headers).
       const separatorIndex = ctx.buffer.indexOf(CRLF + CRLF);
       if (separatorIndex === -1) {
         return;
@@ -112,6 +115,9 @@ export class RtspServer {
   ): Promise<void> {
     const cseq = request.headers["cseq"] ?? "0";
     this.logRx(ctx, `${request.method} ${request.uri} CSeq=${cseq}`);
+    if (CONFIG.logVerbose) {
+      this.logHeaders(ctx, request.headers);
+    }
 
     switch (request.method) {
       case "OPTIONS": {
@@ -177,11 +183,14 @@ export class RtspServer {
 
         if (!ctx.session) {
           ctx.session = new RtspSession(createSessionId(), clientAddress);
+          this.logInfo(ctx, `session created id=${ctx.session.id}`);
         }
         ctx.session.setInterleavedSocket(socket);
 
         const session = ctx.session;
         let transportHeader = "";
+        // trackID=0 video, trackID=1 audio out, trackID=2 backchannel (talkback).
+        const trackName = trackId === 0 ? "video" : trackId === 1 ? "audio" : "backchannel";
         if (isTcp && interleaved) {
           if (trackId === 0) {
             await session.setupVideoTcp(interleaved.rtp, interleaved.rtcp);
@@ -191,6 +200,7 @@ export class RtspServer {
             await session.setupBackchannelTcp(interleaved.rtp, interleaved.rtcp);
           }
           transportHeader = [transportProfile, "unicast", `interleaved=${interleaved.rtp}-${interleaved.rtcp}`].join(";");
+          this.logInfo(ctx, `SETUP track=${trackName} transport=tcp interleaved=${interleaved.rtp}-${interleaved.rtcp}`);
         } else if (ports) {
           const transportPorts =
             trackId === 0
@@ -204,6 +214,10 @@ export class RtspServer {
             `client_port=${transportPorts.clientRtpPort}-${transportPorts.clientRtcpPort}`,
             `server_port=${transportPorts.serverRtpPort}-${transportPorts.serverRtcpPort}`
           ].join(";");
+          this.logInfo(
+            ctx,
+            `SETUP track=${trackName} transport=udp client=${transportPorts.clientRtpPort}-${transportPorts.clientRtcpPort} server=${transportPorts.serverRtpPort}-${transportPorts.serverRtcpPort}`
+          );
         }
         if (transportMode) {
           transportHeader = `${transportHeader};mode=${transportMode}`;
@@ -292,6 +306,7 @@ export class RtspServer {
     headers: Record<string, string> = {},
     body?: string
   ): void {
+    // RTSP response is plain text with CRLF separators.
     const lines = [`RTSP/1.0 ${statusCode} ${statusText}`, `CSeq: ${cseq}`];
     for (const [key, value] of Object.entries(headers)) {
       lines.push(`${key}: ${value}`);
@@ -334,6 +349,17 @@ export class RtspServer {
         continue;
       }
       this.logTx(ctx, `  ${line}`);
+    }
+  }
+
+  private logHeaders(ctx: ConnectionContext, headers: RtspHeaders): void {
+    const entries = Object.entries(headers);
+    if (entries.length === 0) {
+      return;
+    }
+    this.logRx(ctx, "headers:");
+    for (const [key, value] of entries) {
+      this.logRx(ctx, `  ${key}: ${value}`);
     }
   }
 }
