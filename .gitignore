@@ -1,5 +1,21 @@
-node_modules
-/dist
-.DS_Store
+node_modules/
+dist/
+build/
+coverage/
+.cache/
+*.tsbuildinfo
+
+# Env files (keep example tracked)
 .env
-talkback.alaw
+.env.*
+!.env.example
+
+# Logs
+logs/
+*.log
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

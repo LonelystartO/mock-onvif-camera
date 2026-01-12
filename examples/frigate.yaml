@@ -3,7 +3,7 @@ mqtt:
   host: core-mosquitto
   port: 1883
   user: frigate
-  password: "1"
+  password: "your_password"
   topic_prefix: frigate
 
 ffmpeg:
@@ -13,12 +13,12 @@ go2rtc:
   streams:
     reolink_sim:
       # ① 用于 WebRTC 预览：建议转 opus（没有 http-flv 的话，你也可以先用 rtsp 但转 opus）
-      - "ffmpeg:rtsp://192.168.50.74:8554/stream#video=copy#audio=copy#audio=opus"
+      - "ffmpeg:rtsp://192.168.1.100:8554/stream#video=copy#audio=copy#audio=opus"
       # ② 用于双向对讲：必须是“直接 RTSP”，不能 ffmpeg
-      - "rtsp://192.168.50.74:8554/stream?backchannel=1"
+      - "rtsp://192.168.1.100:8554/stream?backchannel=1"
   webrtc: 
     candidates: 
-      - 192.168.50.52:8555
+      - 192.168.1.100:8555
       - stun:8555
 
 cameras:

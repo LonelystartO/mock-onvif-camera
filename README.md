@@ -9,12 +9,12 @@ npm install
 npm run dev
 ```
 
-配置从 `.env` 读取（会自动加载）。请根据你的主机修改 `.env`。
+配置从 `.env` 读取（会自动加载）。可从 `.env.example` 复制一份再按需修改。
 
 macOS 示例 `.env`：
 ```
 HOST=0.0.0.0
-EXTERNAL_HOST=192.168.50.74
+EXTERNAL_HOST=192.168.1.100
 ONVIF_PORT=8000
 DISCOVERY_ENABLED=true
 DISCOVERY_HOST=0.0.0.0
